@@ -13,7 +13,10 @@ local function check(actual, expected, message)
   assert(matches, ("%s: expected %s, received %s"):format(message, vim.inspect(expected), vim.inspect(actual)))
 end
 
-local registry = require("straps.registry")
+local helpers = dofile(root .. "/tests/helpers.lua")
+local registry, result, appended = helpers.registry, helpers.result, helpers.appended
+local session, start, finish, callback, emit, run =
+  helpers.session, helpers.start, helpers.finish, helpers.callback, helpers.emit, helpers.run
 require("straps.tools").register()
 require("straps.editor").register()
 local recipes = require("straps_recipes")
@@ -21,12 +24,6 @@ local hooks = { "hook.on_run_start", "hook.after_tool", "hook.on_run_end" }
 local first = { "grep", "definition", "read_file" }
 local second = { "read_file", "glob", "symbols" }
 local guarded = { "glob", "symbols", "read_file" }
-local result = "Original output\n\nsecond line\n"
-local function appended(sequence)
-  return result .. ("\n[straps-recipes] %s also occurred in two earlier successful runs in this project. "
-    .. "If these steps serve the same purpose, consider proposing a tool in .straps.lua "
-    .. "for the operation or a skill for when and how to use it."):format(table.concat(sequence, " → "))
-end
 
 for _, name in ipairs(hooks) do
   check(registry.get(name .. ".recipes"), nil, "requiring recipes does not install " .. name)
@@ -54,58 +51,6 @@ local function project()
   vim.fn.mkdir(path .. "/subdir", "p")
   cwd(path)
   return path
-end
-
-local function session(parent, kind)
-  local buffer = vim.api.nvim_create_buf(false, true)
-  if kind ~= "ordinary" then vim.b[buffer].straps_session = true end
-  if kind ~= "unscoped" then registry.ensure_scope(buffer, parent) end
-  return buffer
-end
-
-local function lifecycle(name, ctx, ...)
-  local active = registry.set_active_scope(ctx.bufnr)
-  registry.call(name .. ".recipes", ctx, ...)
-  registry.set_active_scope(active)
-end
-
-local function start(buffer)
-  local cancelled = false
-  local ctx = { bufnr = buffer, cancelled = function() return cancelled end }
-  lifecycle("hook.on_run_start", ctx)
-  return ctx, function() cancelled = true end
-end
-
-local function finish(ctx, reason)
-  lifecycle("hook.on_run_end", ctx, reason or "ok")
-end
-
-local function callback(ctx, name, ok)
-  local active = registry.set_active_scope(ctx.bufnr)
-  local input = { path = "private-input", pattern = "private-pattern" }
-  if ok == nil then ok = true end
-  local text = result
-  for _, entry in ipairs(registry.hook_entries("hook.after_tool")) do
-    local next_result = registry.call(entry.name, name, input, text, ok, ctx)
-    if next_result ~= nil then text = next_result end
-  end
-  local visible, success, withheld = registry.after_guards(name, input, text, ok, ctx)
-  registry.set_active_scope(active)
-  return visible, success, withheld
-end
-
-local function emit(ctx, sequence)
-  local results = {}
-  for index, name in ipairs(sequence) do results[index] = callback(ctx, name) end
-  return results
-end
-
-local function run(buffer, sequence, reason)
-  local ctx, cancel = start(buffer)
-  local results = emit(ctx, sequence)
-  if reason == "cancelled" then cancel() end
-  finish(ctx, reason)
-  return results
 end
 
 local function expect_run(buffer, sequence, message, hinted, reason)
@@ -289,6 +234,242 @@ project()
 train(buffer, first)
 for _ = 1, 15 do run(buffer, {}) end
 expect_run(buffer, first, "the oldest of two occurrences expires after 16 successful runs")
+
+local store = require("straps_recipes.store")
+local ffi = require("ffi")
+local first_key = table.concat(first, " → ")
+
+local function state_home()
+  local dir = assert(vim.uv.fs_mkdtemp(vim.env.RECIPES_TEST_ROOT .. "/state-XXXXXX"))
+  local saved = vim.env.XDG_STATE_HOME
+  vim.env.XDG_STATE_HOME = dir
+  return dir .. "/nvim/straps-recipes", function() vim.env.XDG_STATE_HOME = saved end
+end
+
+local function scalar(path, sql)
+  local lib = ffi.load(vim.env.STRAPS_RECIPES_SQLITE_LIB)
+  local db = ffi.new("sqlite3 *[1]")
+  assert(lib.sqlite3_open_v2(path, db, 1, nil) == 0)
+  local stmt = ffi.new("sqlite3_stmt *[1]")
+  assert(lib.sqlite3_prepare_v2(db[0], sql, -1, stmt, nil) == 0)
+  assert(lib.sqlite3_step(stmt[0]) == 100)
+  local value = tonumber(lib.sqlite3_column_int64(stmt[0], 0))
+  lib.sqlite3_finalize(stmt[0])
+  lib.sqlite3_close(db[0])
+  return value
+end
+
+local function reload()
+  package.loaded["straps_recipes.hooks"] = nil
+  package.loaded["straps_recipes.store"] = nil
+end
+
+project()
+train(buffer, first)
+reload()
+expect_run(buffer, first, "stored history survives reloading the plugin modules", true)
+reload()
+expect_run(buffer, first, "a stored cooldown survives reloading the plugin modules")
+
+local worker = root .. "/tests/fixtures/worker.lua"
+local function spawn(path, runs, barrier, id, library)
+  return vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-l", worker }, { text = true, env = {
+    RECIPES_WORKER_PROJECT = path, RECIPES_WORKER_SEQUENCE = table.concat(first, ","),
+    RECIPES_WORKER_RUNS = tostring(runs), RECIPES_WORKER_BARRIER = barrier, RECIPES_WORKER_ID = id,
+    STRAPS_RECIPES_SQLITE_LIB = library or vim.env.STRAPS_RECIPES_SQLITE_LIB } })
+end
+local function collect(process)
+  local done = process:wait(20000)
+  return { code = done.code, stderr = done.stderr, lines = vim.split(vim.trim(done.stdout or ""), "\n") }
+end
+
+local trained = project()
+check(collect(spawn(trained, 2)), { code = 0, stderr = "", lines = { "plain", "plain" } }, "a worker process trains two runs")
+expect_run(buffer, first, "history from another process qualifies a suggestion", true)
+
+local consumed = project()
+train(buffer, first)
+check(collect(spawn(consumed, 1)), { code = 0, stderr = "", lines = { "hint" } }, "a worker process claims the suggestion")
+expect_run(buffer, first, "a suggestion claimed by another process stays suppressed")
+
+local relative_library = project()
+train(buffer, first)
+local refused = collect(spawn(relative_library, 1, nil, nil, "libsqlite3.so"))
+refused.stderr = (refused.stderr or ""):match("straps%-recipes: [^\n]*")
+check(refused, { code = 0, stderr = "straps-recipes: SQLite library must be an absolute path", lines = { "plain" } },
+  "a relative SQLite library path is refused and suppresses the suggestion")
+
+local raced = project()
+train(buffer, first)
+local barrier = assert(vim.uv.fs_mkdtemp(vim.env.RECIPES_TEST_ROOT .. "/barrier-XXXXXX")) .. "/open"
+local racers = { spawn(raced, 1, barrier, "1"), spawn(raced, 1, barrier, "2") }
+local ready = vim.wait(10000, function()
+  return vim.uv.fs_stat(barrier .. ".1") ~= nil and vim.uv.fs_stat(barrier .. ".2") ~= nil
+end, 1)
+local lib = ffi.load(vim.env.STRAPS_RECIPES_SQLITE_LIB)
+local holder = ffi.new("sqlite3 *[1]")
+local function exec(sql)
+  local stmt = ffi.new("sqlite3_stmt *[1]")
+  assert(lib.sqlite3_prepare_v2(holder[0], sql, -1, stmt, nil) == 0)
+  local rc = lib.sqlite3_step(stmt[0])
+  lib.sqlite3_finalize(stmt[0])
+  assert(rc == 101, sql)
+end
+assert(lib.sqlite3_open_v2(vim.fn.stdpath("state") .. "/straps-recipes/history.sqlite3", holder, 2, nil) == 0)
+exec("BEGIN IMMEDIATE")
+assert(vim.fn.writefile({}, barrier) == 0)
+vim.wait(100)
+exec("COMMIT")
+lib.sqlite3_close(holder[0])
+local outcomes, lines = vim.tbl_map(collect, racers), {}
+check(ready, true, "both racing workers reach the barrier")
+for _, outcome in ipairs(outcomes) do
+  vim.list_extend(lines, outcome.lines)
+  outcome.lines = nil
+end
+table.sort(lines)
+check(outcomes, { { code = 0, stderr = "" }, { code = 0, stderr = "" } }, "racing worker processes exit cleanly")
+check(lines, { "hint", "plain" }, "racing processes claim one suggestion between them")
+
+local failing = project()
+train(buffer, first)
+local private = vim.fn.stdpath("state") .. "/straps-recipes"
+assert(vim.uv.fs_chmod(private, 493))
+local ran, results = pcall(run, buffer, first)
+local direct = { pcall(store.claim, failing, first_key) }
+assert(vim.uv.fs_chmod(private, 448))
+local recorded = scalar(private .. "/history.sqlite3",
+  "SELECT COUNT(*) FROM runs WHERE root='" .. vim.uv.fs_realpath(failing) .. "'")
+check(ran, true, "a storage failure raises no error")
+check(results, vim.tbl_map(function() return result end, first), "a storage failure leaves every result unchanged")
+check(not direct[1] and tostring(direct[2]):find("straps%-recipes: unsafe private path: ", 1) ~= nil, true,
+  "the store rejects a private directory readable by group or others")
+check(recorded, 2, "a run whose commit fails is dropped from history")
+
+project()
+train(buffer, both)
+ctx = start(buffer)
+assert(vim.uv.fs_chmod(private, 493))
+local unsafe = emit(ctx, first)
+assert(vim.uv.fs_chmod(private, 448))
+local later = emit(ctx, second)
+finish(ctx)
+check({ unsafe, later }, { vim.tbl_map(function() return result end, first), vim.tbl_map(function() return result end, second) },
+  "a storage failure suppresses suggestions for the rest of the run")
+
+local fresh, restore = state_home()
+project()
+ctx = start(buffer)
+emit(ctx, first)
+local before = vim.uv.fs_stat(fresh .. "/history.sqlite3")
+finish(ctx)
+local after = vim.uv.fs_stat(fresh .. "/history.sqlite3")
+restore()
+check(before, nil, "a qualifying sequence without history does not create the database")
+check(after ~= nil, true, "a successful run creates the database")
+
+local function rejection(fn, ...)
+  local ok, err = pcall(fn, ...)
+  return not ok and tostring(err):match("straps%-recipes: [^\n]*$")
+end
+fresh, restore = state_home()
+local valid = project()
+local regular = valid .. "/file"
+assert(vim.fn.writefile({}, regular) == 0)
+local rejections = {}
+for _, fixture in ipairs({
+  { store.claim, "relative", first_key },
+  { store.claim, valid, "grep → grep → read_file" },
+  { store.claim, valid, "grep → definition → tree" },
+  { store.claim, valid, "grep → definition" },
+  { store.claim, valid, "grep → definition → read_file → glob" },
+  { store.commit, "relative", {} },
+  { store.commit, valid, { "grep → definition → tree" } },
+  { store.claim, regular, first_key },
+  { store.commit, regular, {} },
+}) do
+  rejections[#rejections + 1] = rejection(unpack(fixture))
+end
+local absent = vim.uv.fs_stat(vim.fs.dirname(fresh))
+restore()
+check(rejections, { "straps-recipes: invalid project root", "straps-recipes: invalid sequence",
+  "straps-recipes: invalid sequence", "straps-recipes: invalid sequence", "straps-recipes: invalid sequence",
+  "straps-recipes: invalid project root", "straps-recipes: invalid sequence",
+  "straps-recipes: project root is not a directory", "straps-recipes: project root is not a directory" }, "the store validates before opening storage")
+check(absent, nil, "rejected calls create no state directory")
+
+fresh, restore = state_home()
+local pruned = project()
+for _ = 1, 17 do store.commit(pruned, { first_key }) end
+local database = fresh .. "/history.sqlite3"
+local orphans = scalar(database, "SELECT COUNT(*) FROM sequences WHERE run NOT IN (SELECT id FROM runs)")
+local kept = scalar(database, "SELECT COUNT(*) FROM sequences")
+local modes = { bit.band(vim.uv.fs_stat(fresh).mode, 511), bit.band(vim.uv.fs_stat(database).mode, 511) }
+restore()
+check(orphans, 0, "pruning a run deletes its sequences")
+check(kept, 16, "the store keeps sequences for the newest 16 runs")
+check(modes, { 448, 384 }, "the straps-recipes directory is 0700 and the database is 0600")
+
+fresh, restore = state_home()
+local expiring = project()
+store.commit(expiring, { first_key })
+store.commit(expiring, { first_key })
+local claimed = store.claim(expiring, first_key)
+local stored = {}
+for count = 1, 16 do
+  store.commit(expiring, {})
+  if count >= 15 then stored[#stored + 1] = scalar(fresh .. "/history.sqlite3", "SELECT COUNT(*) FROM suggestions") end
+end
+restore()
+check(claimed, true, "a direct claim records the suggestion")
+check(stored, { 1, 0 }, "a commit deletes a suggestion once 16 later runs exist")
+
+fresh, restore = state_home()
+local cooling, busy = project(), project()
+store.commit(cooling, { first_key })
+store.commit(cooling, { first_key })
+local cooling_claim = store.claim(cooling, first_key)
+for _ = 1, 16 do store.commit(busy, {}) end
+local blocked = store.claim(cooling, first_key)
+local remaining = scalar(fresh .. "/history.sqlite3", "SELECT COUNT(*) FROM suggestions")
+store.commit(cooling, {})
+local cooling_runs = scalar(fresh .. "/history.sqlite3", "SELECT COUNT(*) FROM runs WHERE root='" .. vim.uv.fs_realpath(cooling) .. "'")
+restore()
+check({ cooling_claim, blocked, remaining }, { true, false, 1 }, "runs in another project do not end a cooldown")
+check(cooling_runs, 3, "runs in another project do not prune history")
+
+local function unsafe(prepare)
+  local dir, done = state_home()
+  local path = project()
+  store.commit(path, { first_key })
+  store.commit(path, { first_key })
+  local database = dir .. "/history.sqlite3"
+  prepare(dir, database)
+  local outcome = { rejection(store.claim, path, first_key), rejection(store.commit, path, {}) }
+  done()
+  return outcome
+end
+local unsafe_path = "straps%-recipes: unsafe private path: "
+local outcomes_by_case = {
+  unsafe(function(_, database) assert(vim.uv.fs_chmod(database, 416)) end),
+  unsafe(function(_, database) assert(vim.uv.fs_chmod(database, 388)) end),
+  unsafe(function(dir) assert(vim.uv.fs_chmod(dir, 488)) end),
+  unsafe(function(dir) assert(vim.uv.fs_chmod(dir, 453)) end),
+  unsafe(function(_, database) assert(vim.uv.fs_link(database, database .. ".link")) end),
+  unsafe(function(_, database) assert(vim.uv.fs_unlink(database)); assert(vim.fn.writefile({}, database .. ".target") == 0); assert(vim.uv.fs_chmod(database .. ".target", 384)); assert(vim.uv.fs_symlink(database .. ".target", database)) end),
+  unsafe(function(_, database) assert(vim.fn.writefile({}, database .. "-journal") == 0); assert(vim.uv.fs_chmod(database .. "-journal", 420)) end),
+  unsafe(function(_, database) assert(vim.fn.writefile({}, database .. "-wal") == 0); assert(vim.uv.fs_chmod(database .. "-wal", 420)) end),
+  unsafe(function(_, database) assert(vim.fn.writefile({}, database .. "-shm") == 0); assert(vim.uv.fs_chmod(database .. "-shm", 420)) end),
+  unsafe(function(dir) assert(vim.uv.fs_chmod(vim.fs.dirname(dir), 504)) end),
+  unsafe(function(dir) assert(vim.uv.fs_chmod(vim.fs.dirname(dir), 495)) end),
+}
+local matched = vim.tbl_map(function(outcome)
+  return vim.tbl_map(function(message) return type(message) == "string" and message:find("^" .. unsafe_path) ~= nil
+    or message == "straps-recipes: unsafe state directory" end, outcome)
+end, outcomes_by_case)
+check(matched, vim.tbl_map(function() return { true, true } end, outcomes_by_case),
+  "the store rejects group- or other-readable database and directory, a hard link, a symlink, readable journal, WAL and shared-memory files, and a group- or other-writable state directory")
+check(#matched, 11, "every unsafe storage case ran")
 
 project()
 train(buffer, guarded)

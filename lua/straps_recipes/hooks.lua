@@ -1,8 +1,7 @@
 local M = {}
 local registry = require('straps.registry')
-local runs, projects = {}, {}
+local runs = {}
 local allowed = { grep = true, definition = true, read_file = true, glob = true, symbols = true }
-local window = 16
 local group = vim.api.nvim_create_augroup('straps_recipes', { clear = true })
 vim.api.nvim_create_autocmd('BufWipeout', { group = group, callback = function(event) runs[event.buf] = nil end })
 
@@ -41,10 +40,6 @@ function M.start(ctx)
   end
   local root, cwd = project(ctx)
   if not root then return end
-  if not projects[root] then
-    if vim.tbl_count(projects) >= 128 then return end
-    projects[root] = { history = {}, cooldown = {} }
-  end
   runs[ctx.bufnr] = { root = root, cwd = cwd, owner = setmetatable({ ctx }, { __mode = 'v' }), seen = {} }
 end
 
@@ -69,15 +64,11 @@ function M.observe(name, _, result, ok, ctx)
   if not a or a == b or b == name or a == name then return end
   local key = table.concat({ a, b, name }, ' → ')
   run.seen[key] = true
-  local state = projects[run.root]
-  if run.suggested or state.cooldown[key] then return end
-  local count = 0
-  for _, seen in ipairs(state.history) do
-    if seen[key] then count = count + 1 end
-  end
-  if count < 2 then return end
-  state.cooldown[key] = window
-  run.suggested = true
+  if run.claimed then return end
+  local stored, claimed = pcall(function() return require('straps_recipes.store').claim(run.root, key) end)
+  if stored and not claimed then return end
+  run.claimed = true
+  if not stored then return end
   return result .. '\n[straps-recipes] ' .. key .. ' also occurred in two earlier successful runs in this project. '
     .. 'If these steps serve the same purpose, consider proposing a tool in .straps.lua for the operation or a skill for when and how to use it.'
 end
@@ -87,12 +78,7 @@ function M.finish(ctx, reason)
   if not run or ctx ~= run.owner[1] then return end
   runs[ctx.bufnr] = nil
   if reason ~= 'ok' then return end
-  local state = projects[run.root]
-  table.insert(state.history, run.seen)
-  if #state.history > window then table.remove(state.history, 1) end
-  for key, remaining in pairs(state.cooldown) do
-    state.cooldown[key] = remaining > 1 and remaining - 1 or nil
-  end
+  pcall(function() require('straps_recipes.store').commit(run.root, vim.tbl_keys(run.seen)) end)
 end
 
 return M
