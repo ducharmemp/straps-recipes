@@ -1,0 +1,215 @@
+*straps-recipes.txt*  Suggest tools for repeated search or read tool sequences
+
+                                                              *straps-recipes*
+Adds a note asking the agent to propose a project tool or skill when it uses
+the same sequence of three different search or read tools across runs. An
+extension for Straps (|straps|).
+
+==============================================================================
+CONTENTS                                             *straps-recipes-contents*
+
+  1. Introduction .................................... |straps-recipes-intro|
+  2. Requirements ............................. |straps-recipes-requirements|
+  3. Installation .................................. |straps-recipes-install|
+  4. What the agent sees ....................... |straps-recipes-suggestions|
+  5. Which sessions take part ....................... |straps-recipes-scope|
+  6. Data and privacy ................................. |straps-recipes-data|
+  7. Troubleshooting ...................... |straps-recipes-troubleshooting|
+  8. Registry entries .............................. |straps-recipes-registry|
+
+==============================================================================
+1. INTRODUCTION                                         *straps-recipes-intro*
+
+When the agent calls the same sequence of three different search or read
+tools as in two of the project's last 16 successful runs, straps-recipes
+appends a suggestion to the third tool result, and the agent can propose a
+tool in |.straps.lua| or a skill for those steps.
+
+The extension suggests only. It never installs a recipe and never writes to
+|.straps.lua|.
+
+==============================================================================
+2. REQUIREMENTS                                  *straps-recipes-requirements*
+
+- Neovim 0.11 or newer, built with LuaJIT.
+- Straps with the contextual and authorization APIs. The flake pins the
+  compatible Straps revision `3c6712948e4674466d20d1e6f5348386452bdf6c`.
+- The SQLite 3.24 or later shared library. SQLite 3.31 or later adds
+  symlink refusal when the database opens and the `trusted_schema`
+  restriction.
+
+==============================================================================
+3. INSTALLATION         *straps-recipes-installation* *straps-recipes-install*
+
+straps-suite includes this extension as `extensions.recipes`. See
+|straps-suite-recipes|.
+
+`setup()` takes no options. Call it after Straps' `setup()`, from trusted
+configuration. Requiring the module alone does not enable the extension.
+
+lazy.nvim: >lua
+    {
+      'ducharmemp/straps-recipes',
+      lazy = false,
+      dependencies = { 'ducharmemp/straps' },
+      main = 'straps_recipes',
+      opts = {},
+    }
+<
+Keep your Straps spec with its `setup()` call; lazy.nvim runs it before this
+extension's setup.
+
+vim.pack (requires Neovim 0.12): >lua
+    vim.pack.add({
+      'https://github.com/ducharmemp/straps',
+      'https://github.com/ducharmemp/straps-recipes',
+    })
+    require('straps').setup()
+    require('straps_recipes').setup()
+<
+Nixvim: add the flake inputs >nix
+    {
+      inputs.straps.url = "github:ducharmemp/straps";
+      inputs.straps-recipes.url = "github:ducharmemp/straps-recipes";
+    }
+<
+and in your Nixvim configuration: >nix
+    {
+      imports = [
+        inputs.straps.nixvimModules.default
+        inputs.straps-recipes.nixvimModules.default
+      ];
+      plugins.straps.enable = true;
+      plugins.straps-recipes.enable = true;
+    }
+<
+The recipes module calls `setup()`.
+
+The flake's per-system outputs (`packages`, `devShells`, `checks`) cover
+`x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. The flake exports
+`packages.<system>.default`, `packages.<system>.straps-recipes`,
+`overlays.default`, `nixvimModules.default` and
+`nixvimModules.straps-recipes`.
+
+SQLite library        *STRAPS_RECIPES_SQLITE_LIB* *$STRAPS_RECIPES_SQLITE_LIB*
+When `STRAPS_RECIPES_SQLITE_LIB` is set, it names the SQLite library in every
+installation. It must be an absolute path, such as
+`/usr/lib/x86_64-linux-gnu/libsqlite3.so.0`. When it is unset, the flake's
+package uses its packaged absolute library path, and other installations ask
+the dynamic loader for `libsqlite3.so` (`libsqlite3.dylib` on macOS). Some
+distributions ship that file only in the SQLite development package; install
+that package or set the variable.
+
+==============================================================================
+4. WHAT THE AGENT SEES                            *straps-recipes-suggestions*
+
+The extension appends a suggestion to the third result when two of the last
+16 successful project runs contained the same sequence. Repetition within one
+run counts once. Example:
+>text
+    [straps-recipes] grep → definition → read_file also occurred in two
+    earlier successful runs in this project. If these steps serve the same
+    purpose, consider proposing a tool in .straps.lua for the operation or
+    a skill for when and how to use it.
+<
+The suggestion is one line in the tool result; it is wrapped here.
+
+Rules for a sequence:
+- The three tool names must differ.
+- At observation time, each name must resolve to the default `grep`,
+  `definition`, `read_file`, `glob` or `symbols` tool.
+- An observed failure, a replaced tool or any other tool name breaks the
+  sequence.
+- In a parallel batch, the extension sees the tools in the order they
+  finish. A denied call may not count as a step.
+
+A match reports observed names. It does not establish a shared purpose or a
+dependency between the steps. Output guards still apply to the whole result.
+
+Each run gets at most one suggestion. A suggested sequence stays suppressed
+until 16 successful project runs finish after the suggestion. Cancelling the
+run that received the suggestion does not remove the suppression.
+
+==============================================================================
+5. WHICH SESSIONS TAKE PART                             *straps-recipes-scope*
+
+Sessions share history by canonical project root: the nearest directory with
+`.git`, `.jj`, `.straps.lua`, `.hg` or `.svn`, otherwise the working
+directory.
+
+- Only ordinary top-level sessions take part. Child, spawn-gated,
+  contextual and authorization-managed sessions do not.
+- The session's effective working directory must match Neovim's global
+  working directory.
+- The project root cannot be `/`.
+- A change of project or working directory during a run discards that run's
+  pending evidence.
+- The extension tracks at most 128 concurrent runs. At capacity it skips new
+  runs.
+
+==============================================================================
+6. DATA AND PRIVACY             *straps-recipes-storage* *straps-recipes-data*
+                                                      *straps-recipes-privacy*
+
+straps-recipes makes no network requests of its own. It keeps history on disk.
+
+Location: `stdpath('state')/straps-recipes/history.sqlite3`. SQLite stores
+it through LuaJIT's foreign function interface (FFI).
+
+What it keeps:
+- tool names
+- project roots
+- run bookkeeping: a number for each run, and the sequences already
+  suggested in each project
+
+It does not keep tool arguments or result content. Treat the state directory
+as private data.
+
+History persists across editor restarts. Every Neovim process of the same
+user that resolves the same `stdpath('state')` shares it. The store keeps the
+newest 16 successful runs per project and never removes a project.
+
+The suggestion text in |straps-recipes-suggestions| becomes part of the tool
+result, so the session's provider receives it with the rest of the result.
+
+Storage errors suppress the suggestion for the rest of the run, or drop a
+completed run from history. They never change a tool result. A write lock
+that another Neovim process holds for more than 250 ms counts as a storage
+error.
+
+==============================================================================
+7. TROUBLESHOOTING                            *straps-recipes-troubleshooting*
+
+No suggestions appear ~
+- When the SQLite library cannot load, the extension makes no suggestions
+  and reports no error. Set |STRAPS_RECIPES_SQLITE_LIB| to the absolute path
+  of `libsqlite3`.
+- Check that the session is an ordinary top-level session in the project
+  root; see |straps-recipes-scope|.
+- A sequence needs two earlier successful runs that contained it.
+
+==============================================================================
+8. REGISTRY ENTRIES                                  *straps-recipes-registry*
+
+A registry entry is a named Straps definition (a tool, fn or hook) that you
+or the agent can redefine at runtime (|straps-registry|). `setup()` defines
+three global hooks, which |:StrapsRegistry| lists. If one of these names
+already holds a definition that `setup()` did not make, for example after
+you redefine it with |:StrapsEdit|, the next `setup()` fails with
+"straps-recipes: registry collision at" and the name.
+
+                                                   *hook.on_run_start.recipes*
+hook.on_run_start.recipes  (ctx)
+    Starts recording the run's tool sequence for the session's project.
+
+                                                     *hook.after_tool.recipes*
+hook.after_tool.recipes  (name, input, result, ok, ctx)
+    Records each successful search or read tool call and appends the
+    suggestion (|straps-recipes-suggestions|) to the third call of a known
+    sequence.
+
+                                                     *hook.on_run_end.recipes*
+hook.on_run_end.recipes  (ctx, reason)
+    Saves the run's sequences to history when the run succeeds.
+
+ vim:tw=78:ts=8:ft=help:norl:
