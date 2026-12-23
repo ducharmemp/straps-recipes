@@ -10,7 +10,6 @@ local function project(ctx)
   if not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].straps_session ~= true then return end
   local parent, exists = registry.scope_parent(buf)
   if not exists or parent or registry.granted(buf)['spawn:gated'] or ctx.cancelled() ~= false then return end
-  if require('straps.contextual').status(buf) or require('straps.authorization').snapshot(buf) then return end
   local cwd = vim.fn.getcwd()
   if cwd ~= vim.fn.getcwd(-1, -1) then return end
   cwd = vim.uv.fs_realpath(cwd)

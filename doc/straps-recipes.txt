@@ -32,8 +32,8 @@ The extension suggests only. It never installs a recipe and never writes to
 2. REQUIREMENTS                                  *straps-recipes-requirements*
 
 - Neovim 0.11 or newer, built with LuaJIT.
-- Straps with the contextual and authorization APIs. The flake pins the
-  compatible Straps revision `3c6712948e4674466d20d1e6f5348386452bdf6c`.
+- Straps. The flake pins the compatible Straps revision
+  `3c6712948e4674466d20d1e6f5348386452bdf6c`.
 - The SQLite 3.24 or later shared library. SQLite 3.31 or later adds
   symlink refusal when the database opens and the `trusted_schema`
   restriction.
@@ -137,8 +137,8 @@ Sessions share history by canonical project root: the nearest directory with
 `.git`, `.jj`, `.straps.lua`, `.hg` or `.svn`, otherwise the working
 directory.
 
-- Only ordinary top-level sessions take part. Child, spawn-gated,
-  contextual and authorization-managed sessions do not.
+- Only ordinary top-level sessions take part. Child and
+  spawn-gated sessions do not.
 - The session's effective working directory must match Neovim's global
   working directory.
 - The project root cannot be `/`.

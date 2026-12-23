@@ -148,7 +148,7 @@ expect_run(buffer, first, "a cancelled context cannot train or consume the advis
 project()
 local shadow = session()
 local source = assert(registry.get("tool.definition")).source
-registry.define({ name = "tool.definition", kind = "tool", read = true, source = source }, { scope = shadow })
+registry.define({ name = "tool.definition", kind = "tool", capability = "read", source = source }, { scope = shadow })
 registry.set_active_scope(shadow)
 check(registry.is_default("tool.definition"), false, "an identical source and name in a session shadow are non-default")
 registry.set_active_scope(nil)
@@ -195,16 +195,6 @@ local unscoped = session(nil, "unscoped")
 train(buffer, first)
 for _, fixture in ipairs({ { child, "child" }, { gated, "gated" }, { ordinary, "non-session" }, { unscoped, "unscoped" } }) do
   expect_run(fixture[1], first, fixture[2] .. " contexts cannot receive the project advisory")
-end
-for _, fixture in ipairs({ { "straps.contextual", "status" }, { "straps.authorization", "snapshot" } }) do
-  local module, method = require(fixture[1]), fixture[2]
-  local original_method = module[method]
-  module[method] = function(bufnr)
-    if bufnr == buffer then return { status = "active" } end
-    return original_method(bufnr)
-  end
-  expect_run(buffer, first, fixture[1] .. " state excludes an otherwise eligible context")
-  module[method] = original_method
 end
 vim.cmd.lcd(vim.fn.fnameescape(vim.fn.getcwd() .. "/subdir"))
 expect_run(buffer, first, "a local cwd cannot receive the project advisory")
