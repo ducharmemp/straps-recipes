@@ -1,6 +1,6 @@
 local ffi = require('ffi')
 local uv = vim.uv or vim.loop
-local M = {}
+local M = { lock_wait_ms = 250 }
 local sqlite
 local window = 16
 local allowed = { grep = true, definition = true, read_file = true, glob = true, symbols = true }
@@ -135,7 +135,7 @@ local function connection(path, fn)
     error('straps-recipes: ' .. err)
   end
   local ok, a = pcall(function()
-    if lib.sqlite3_busy_timeout(db, 250) ~= 0 then error('straps-recipes: SQLite busy timeout failed') end
+    if lib.sqlite3_busy_timeout(db, M.lock_wait_ms) ~= 0 then error('straps-recipes: SQLite busy timeout failed') end
     statement(db, 'PRAGMA trusted_schema=OFF')
     statement(db, 'PRAGMA foreign_keys=ON')
     return fn(db)

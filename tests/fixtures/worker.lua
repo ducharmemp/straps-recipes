@@ -15,6 +15,7 @@ end
 local buffer = helpers.session()
 vim.cmd.cd(vim.fn.fnameescape(assert(vim.env.RECIPES_WORKER_PROJECT)))
 local barrier = vim.env.RECIPES_WORKER_BARRIER
+if barrier then store.lock_wait_ms = 10000 end
 if barrier then
   assert(vim.fn.writefile({}, barrier .. "." .. assert(vim.env.RECIPES_WORKER_ID)) == 0)
   assert(vim.wait(10000, function() return vim.uv.fs_stat(barrier) ~= nil end, 1), "worker barrier timed out")
