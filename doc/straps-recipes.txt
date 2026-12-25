@@ -33,7 +33,7 @@ The extension suggests only. It never installs a recipe and never writes to
 
 - Neovim 0.11 or newer, built with LuaJIT.
 - Straps. The flake pins the compatible Straps revision
-  `3c6712948e4674466d20d1e6f5348386452bdf6c`.
+  `0661ca84d55e30cc49cc1b3edf868ccc88cd671e`.
 - The SQLite 3.24 or later shared library. SQLite 3.31 or later adds
   symlink refusal when the database opens and the `trusted_schema`
   restriction.
@@ -173,7 +173,8 @@ The suggestion text in |straps-recipes-suggestions| becomes part of the tool
 result, so the session's provider receives it with the rest of the result.
 
 Storage errors suppress the suggestion for the rest of the run, or drop a
-completed run from history. They never change a tool result. A write lock
+completed run from history. They never change a tool result. The first run
+that a Neovim fails to save shows one warning with the reason. A write lock
 that another Neovim process holds for more than 250 ms counts as a storage
 error.
 
@@ -182,8 +183,8 @@ error.
 
 No suggestions appear ~
 - When the SQLite library cannot load, the extension makes no suggestions
-  and reports no error. Set |STRAPS_RECIPES_SQLITE_LIB| to the absolute path
-  of `libsqlite3`.
+  and shows one warning when the first run ends. Set
+  |STRAPS_RECIPES_SQLITE_LIB| to the absolute path of `libsqlite3`.
 - Check that the session is an ordinary top-level session in the project
   root; see |straps-recipes-scope|.
 - A sequence needs two earlier successful runs that contained it.

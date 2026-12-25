@@ -1,6 +1,7 @@
 local M = {}
 local registry = require('straps.registry')
 local runs = {}
+local failure_reported = false
 local allowed = { grep = true, definition = true, read_file = true, glob = true, symbols = true }
 local group = vim.api.nvim_create_augroup('straps_recipes', { clear = true })
 vim.api.nvim_create_autocmd('BufWipeout', { group = group, callback = function(event) runs[event.buf] = nil end })
@@ -77,7 +78,11 @@ function M.finish(ctx, reason)
   if not run or ctx ~= run.owner[1] then return end
   runs[ctx.bufnr] = nil
   if reason ~= 'ok' then return end
-  pcall(function() require('straps_recipes.store').commit(run.root, vim.tbl_keys(run.seen)) end)
+  local saved, err = pcall(function() require('straps_recipes.store').commit(run.root, vim.tbl_keys(run.seen)) end)
+  if saved or failure_reported then return end
+  failure_reported = true
+  vim.notify("straps-recipes: could not save this run's tool sequences: " .. tostring(err):gsub('^.-straps%-recipes: ', '')
+    .. '; later failures in this Neovim are not reported', vim.log.levels.WARN)
 end
 
 return M

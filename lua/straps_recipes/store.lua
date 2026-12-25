@@ -21,6 +21,8 @@ int64_t sqlite3_column_int64(sqlite3_stmt *, int);
 int sqlite3_changes(sqlite3 *);
 ]])
 
+local copy_text = ffi.cast('void (*)(void *)', -1)
+
 local function library()
   if not sqlite then
     local name = vim.env.STRAPS_RECIPES_SQLITE_LIB or 'sqlite3'
@@ -103,7 +105,7 @@ local function statement(db, sql, args, collect)
   local ok, result = pcall(function()
     for i, value in ipairs(args or {}) do
       if type(value) == 'string' then
-        rc = lib.sqlite3_bind_text(stmt, i, value, #value, ffi.cast('void (*)(void *)', -1))
+        rc = lib.sqlite3_bind_text(stmt, i, value, #value, copy_text)
       else
         rc = lib.sqlite3_bind_int64(stmt, i, value)
       end

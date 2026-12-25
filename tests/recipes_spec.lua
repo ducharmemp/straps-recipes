@@ -325,12 +325,20 @@ local failing = project()
 train(buffer, first)
 local private = vim.fn.stdpath("state") .. "/straps-recipes"
 assert(vim.uv.fs_chmod(private, 493))
+local notices, notify = {}, vim.notify
+vim.notify = function(message, level) notices[#notices + 1] = { message, level } end
 local ran, results = pcall(run, buffer, first)
+local ran_again = pcall(run, buffer, first)
+vim.notify = notify
 local direct = { pcall(store.claim, failing, first_key) }
 assert(vim.uv.fs_chmod(private, 448))
 local recorded = scalar(private .. "/history.sqlite3",
   "SELECT COUNT(*) FROM runs WHERE root='" .. vim.uv.fs_realpath(failing) .. "'")
-check(ran, true, "a storage failure raises no error")
+check({ ran, ran_again }, { true, true }, "a storage failure raises no error")
+check(#notices, 1, "two failed commits notify once")
+check(notices[1] and notices[1][1]:find("could not save this run's tool sequences: unsafe private path: " .. private, 1, true) ~= nil,
+  true, "the notice names the reason")
+check(notices[1] and notices[1][2], vim.log.levels.WARN, "the notice is a warning")
 check(results, vim.tbl_map(function() return result end, first), "a storage failure leaves every result unchanged")
 check(not direct[1] and tostring(direct[2]):find("straps%-recipes: unsafe private path: ", 1) ~= nil, true,
   "the store rejects a private directory readable by group or others")
@@ -399,6 +407,22 @@ restore()
 check(orphans, 0, "pruning a run deletes its sequences")
 check(kept, 16, "the store keeps sequences for the newest 16 runs")
 check(modes, { 448, 384 }, "the straps-recipes directory is 0700 and the database is 0600")
+
+fresh, restore = state_home()
+local typed = project()
+local spelling = "int (*)(int)"
+local function next_type_id()
+  spelling = spelling .. " "
+  return tonumber(ffi.typeof(spelling))
+end
+store.commit(typed, { first_key })
+local first_id = next_type_id()
+local second_id = next_type_id()
+for _ = 1, 60 do store.commit(typed, { first_key }) end
+local growth = next_type_id() - second_id
+restore()
+check(second_id > first_id, true, "the probe creates a type at each call")
+check(growth, second_id - first_id, "60 commits create no FFI type")
 
 fresh, restore = state_home()
 local expiring = project()
