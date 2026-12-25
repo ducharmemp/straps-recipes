@@ -1,7 +1,7 @@
 {
   description = "Suggestions for recurring read-tool sequences in straps.nvim";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
-  inputs.straps = { url = "github:ducharmemp/straps/fba6f6a75e6eae9afa3d0ce17d28f42f8ea39251"; flake = false; };
+  inputs.straps = { url = "github:ducharmemp/straps/0704ecb53698debee302fe6fe0e3710ce46d6432"; flake = false; };
   inputs.nixvim.url = "github:nix-community/nixvim/453dc9c5037e6d1bec81d2a51ddacd58a2f44e9c";
   inputs.nixvim.inputs.nixpkgs.follows = "nixpkgs";
   outputs = { self, nixpkgs, nixvim, straps }:
