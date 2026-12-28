@@ -20,4 +20,4 @@ STRAPS_RECIPES_SQLITE_LIB=/absolute/path/to/libsqlite3.so STRAPS_ROOT=/absolute/
 
 ## Documentation
 
-Behavior changes go in `doc/straps-recipes.txt` in the same change. Change `README.md` only when the change alters the pitch, the requirements, the install steps, the quick start, the headline features or a data disclosure; the README holds no full option reference, limits or edge cases. The flake's plugin package includes only `lua/` and `README.md`, so the help file is not in the Nix package until the flake's file set adds `./doc`.
+Behavior changes go in `doc/straps-recipes.txt` in the same change. Change `README.md` only when the change alters the pitch, the requirements, the install steps, the quick start, the headline features or a data disclosure; the README holds no full option reference, limits or edge cases.

@@ -86,3 +86,7 @@ If the SQLite library is not where the dynamic loader finds it, set `STRAPS_RECI
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the test commands.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

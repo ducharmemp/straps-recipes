@@ -10,7 +10,7 @@
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       each = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       sqliteLibrary = pkgs: "${lib.getLib pkgs.sqlite}/lib/libsqlite3${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
-      pluginSource = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./lua ./README.md ]; };
+      pluginSource = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./lua ./doc ./README.md ./LICENSE ]; };
       strapsFlake = (import "${straps}/flake.nix").outputs { self = straps // strapsFlake; inherit nixpkgs; };
       mkPlugin = pkgs: pkgs.vimUtils.buildVimPlugin {
         pname = "straps-recipes";
@@ -20,7 +20,7 @@
         postInstall = ''
           substituteInPlace "$out/lua/straps_recipes/store.lua" --replace-fail "or 'sqlite3'" "or '${sqliteLibrary pkgs}'"
         '';
-        meta.description = "Suggestions for recurring read-tool sequences in straps.nvim";
+        meta = { description = "Suggestions for recurring read-tool sequences in straps.nvim"; license = lib.licenses.mit; };
       };
       testPackages = pkgs: [ pkgs.neovim pkgs.bash pkgs.coreutils ];
       module = { lib, config, pkgs, ... }:
@@ -67,7 +67,7 @@
         in pkgs.runCommand "straps-recipes-nixvim-startup" { nativeBuildInputs = [ editor ]; } ''
           export HOME="$TMPDIR/home" XDG_STATE_HOME="$TMPDIR/state"
           mkdir -p "$HOME" "$TMPDIR/project"
-          nvim --headless -c 'lua local ok, err = pcall(function() assert(require("straps.registry").get("hook.after_tool.recipes")); require("straps_recipes.store").commit(vim.env.TMPDIR .. "/project", {}); assert(vim.uv.fs_stat(vim.fn.stdpath("state") .. "/straps-recipes/history.sqlite3")) end); if not ok then print(err); vim.cmd("cquit 1") end' -c 'qa!'
+          nvim --headless -c 'lua local ok, err = pcall(function() assert(#vim.api.nvim_get_runtime_file("doc/straps-recipes.txt", false) == 1, "help file missing from the package"); assert(require("straps.registry").get("hook.after_tool.recipes")); require("straps_recipes.store").commit(vim.env.TMPDIR .. "/project", {}); assert(vim.uv.fs_stat(vim.fn.stdpath("state") .. "/straps-recipes/history.sqlite3")) end); if not ok then print(err); vim.cmd("cquit 1") end' -c 'qa!'
           touch "$out"
         '';
       });
