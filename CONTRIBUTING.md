@@ -12,6 +12,8 @@ nix flake check path:. --no-write-lock-file
 
 Each command prints `PASS` with an assertion count or `all checks passed!`.
 
+The `tests-nightly` check runs the same tests on the Neovim nightly that `flake.lock` pins, on every system that the flake supports. A weekly CI run uses the newest nightly.
+
 Without Nix, point `STRAPS_ROOT` at a Straps checkout. Run:
 
 ```sh
