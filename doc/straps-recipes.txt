@@ -33,7 +33,7 @@ The extension suggests only. It never installs a recipe and never writes to
 
 - Neovim 0.11 or newer, built with LuaJIT.
 - Straps. The flake pins the compatible Straps revision
-  `0704ecb53698debee302fe6fe0e3710ce46d6432`.
+  `e292ec864a5fffa4c90c5b565ef17818ea98738a`.
 - The SQLite 3.24 or later shared library. SQLite 3.31 or later adds
   symlink refusal when the database opens and the `trusted_schema`
   restriction.
